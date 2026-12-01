@@ -2,14 +2,11 @@
 // Pure logic — no drawing here. Invariants (property-tested):
 // score never decreases on a catch; lives decrease by exactly 1 per
 // dropped crate; wave n fall speed >= wave n-1; combo resets only on a miss;
-// HUD values always equal game state.
+// HUD values always equal game state; caught + dropped totals always equal
+// resolved totals; the crane answers in the same frame.
 import { CONFIG } from "./config.js";
 import { pickWeighted } from "./random.js";
-
-const TYPE_LIST = Object.entries(CONFIG.types).map(([name, t]) => ({
-  value: name,
-  weight: t.weight,
-}));
+import { spawnTable, makeAnchorCrate, medalForShip, stepGust, gustWindMax, catchPoints } from "./depth.js";
 
 export function createWorld(rng) {
   return {
@@ -24,6 +21,11 @@ export function createWorld(rng) {
     cratesCaughtThisShip: 0,
     cratesResolvedThisShip: 0,
     spawnedThisShip: 0,
+    cratesCaughtTotal: 0,
+    cratesDroppedTotal: 0,
+    medals: [], // one entry per served ship: "gold" | "silver" | "bronze" | null
+    gust: { active: false, timer: CONFIG.gust.every, left: 0 },
+    anchorSpawned: false,
     craneX: CONFIG.width / 2,
     craneTargetX: CONFIG.width / 2,
     time: 0,
@@ -54,7 +56,7 @@ export function resetWorld(world, rng) {
 
 function spawnCrate(world) {
   const wave = waveOf(world);
-  const type = pickWeighted(world.rng, TYPE_LIST);
+  const type = pickWeighted(world.rng, spawnTable(world.ship));
   const def = CONFIG.types[type];
   world.spawnedThisShip += 1;
   world.crates.push({
@@ -66,6 +68,8 @@ function spawnCrate(world) {
     vx: 0,
     rot: (world.rng() - 0.5) * 0.3,
     spin: (world.rng() - 0.5) * 0.6,
+    size: CONFIG.crate.size,
+    drift: def.drift,
     state: "falling", // falling | flying | stacked | gone
     flyT: 0,
     fromX: 0,
@@ -73,6 +77,13 @@ function spawnCrate(world) {
     toX: 0,
     toY: 0,
   });
+}
+
+function spawnAnchor(world) {
+  const wave = waveOf(world);
+  world.anchorSpawned = true;
+  world.spawnedThisShip += 1;
+  world.crates.push(makeAnchorCrate(world.rng, wave.fallSpeed));
 }
 
 function stackSlot(world) {
@@ -87,12 +98,15 @@ function stackSlot(world) {
   };
 }
 
+function crateDef(crate) {
+  return crate.type === "anchor" ? CONFIG.anchor : CONFIG.types[crate.type];
+}
+
 function catchCrate(world, crate) {
-  const def = CONFIG.types[crate.type];
+  const def = crateDef(crate);
   world.combo += 1;
   if (world.combo > world.bestCombo) world.bestCombo = world.combo;
-  const mult = CONFIG.multiplier(world.combo);
-  const gained = Math.round(def.points * mult);
+  const gained = catchPoints(def.points, world.combo, world.gust.active);
   world.score += gained;
   const slot = stackSlot(world);
   crate.state = "flying";
@@ -101,14 +115,20 @@ function catchCrate(world, crate) {
   crate.fromY = crate.y;
   crate.toX = slot.x;
   crate.toY = slot.y;
+  let suffix = "";
+  if (crate.type === "gold") suffix = " GOLD!";
+  else if (crate.type === "anchor") suffix = " ANCHOR!";
+  else if (crate.type === "storm") suffix = " STORM!";
+  if (world.gust.active) suffix += " GUST ×2!";
   world.popups.push({
     x: crate.x,
     y: crate.y - 10,
-    text: "+" + gained + (crate.type === "gold" ? " GOLD!" : ""),
+    text: "+" + gained + suffix,
     t: 0,
-    gold: crate.type === "gold",
+    gold: crate.type === "gold" || crate.type === "anchor",
   });
   world.cratesCaughtThisShip += 1;
+  world.cratesCaughtTotal += 1;
   world.cratesResolvedThisShip += 1;
   return crate.type;
 }
@@ -118,7 +138,11 @@ function dropCrate(world, crate) {
   world.lives -= 1;
   world.combo = 0;
   world.cratesResolvedThisShip += 1;
-  world.deathReason = "Dropped! A " + crate.type + " crate hit the water.";
+  world.cratesDroppedTotal += 1;
+  world.deathReason =
+    crate.type === "anchor"
+      ? "Dropped! The anchor crate hit the water."
+      : "Dropped! A " + crate.type + " crate hit the water.";
   world.shake = 10;
   world.particles.push({
     kind: "splash",
@@ -130,8 +154,12 @@ function dropCrate(world, crate) {
 }
 
 function nextShip(world) {
+  const finishedWave = waveOf(world);
   world.shipsServed += 1;
+  world.medals.push(medalForShip(world.cratesCaughtThisShip, finishedWave.quota));
   world.stack = [];
+  world.anchorSpawned = false;
+  world.gust = { active: false, timer: CONFIG.gust.every, left: 0 };
   if (world.ship >= CONFIG.ships) {
     world.state = "over";
     world.deathReason = "All " + CONFIG.ships + " ships served — the harbor cheers!";
@@ -142,7 +170,10 @@ function nextShip(world) {
   world.cratesResolvedThisShip = 0;
   world.spawnedThisShip = 0;
   world.spawnTimer = 1.2;
-  world.banner = "SHIP " + world.ship + " — FASTER FALLS" + (world.ship >= 3 ? " + WIND GUSTS" : "");
+  const nextWave = waveOf(world);
+  world.banner = nextWave.isBoss
+    ? "BOSS SHIP " + world.ship + " — HEAVY FREIGHTER"
+    : "SHIP " + world.ship + " — FASTER FALLS" + (world.ship >= 3 ? " + WIND GUSTS" : "");
   world.bannerTimer = 2.2;
 }
 
@@ -162,6 +193,14 @@ export function updateWorld(world, input, dt) {
 
   const wave = waveOf(world);
 
+  // Gust cycle from ship 3: a gust blows every ~6 s for 2.5 s. Wind doubles
+  // during a gust, and every catch made in a gust pays double.
+  if (world.ship >= 3) {
+    world.gust = stepGust(world.gust, dt, world.rng);
+  } else {
+    world.gust.active = false;
+  }
+
   // Wind gusts from ship 3: direction flips every ~4 s, ramps in and out.
   if (wave.wind) {
     world.windTimer -= dt;
@@ -169,22 +208,26 @@ export function updateWorld(world, input, dt) {
       world.windTimer = 3.5 + world.rng() * 1.5;
       world.windDir *= -1;
     }
-    const target = world.windDir * wave.windMax;
+    const target = world.windDir * gustWindMax(wave.windMax, world.gust.active);
     world.wind += (target - world.wind) * Math.min(1, dt * 1.5);
   } else {
     world.wind = 0;
   }
 
-  // Crane steering: mouse sets the target, keys nudge it. Same-frame response.
+  // Crane steering: mouse sets the target, keys nudge it. The trolley snaps
+  // to the target in the same frame — controls answer instantly, no lag.
   if (input.mouseActive && input.mouseX !== null) {
     world.craneTargetX = input.mouseX;
   }
   if (input.left) world.craneTargetX -= CONFIG.crane.speed * dt;
   if (input.right) world.craneTargetX += CONFIG.crane.speed * dt;
   world.craneTargetX = Math.max(CONFIG.crane.minX, Math.min(CONFIG.crane.maxX, world.craneTargetX));
-  // The trolley chases the target fast enough to feel instant.
-  const dx = world.craneTargetX - world.craneX;
-  world.craneX += dx * Math.min(1, dt * 18);
+  world.craneX = world.craneTargetX;
+
+  // Boss ship: one anchor crate mid-ship, on top of the normal quota flow.
+  if (wave.isBoss && !world.anchorSpawned && world.spawnedThisShip >= Math.floor(wave.quota / 2)) {
+    spawnAnchor(world);
+  }
 
   // Spawn crates until the ship's quota is out.
   const quota = wave.quota;
@@ -201,19 +244,22 @@ export function updateWorld(world, input, dt) {
     if (crate.state === "falling") {
       crate.vy += 26 * dt;
       crate.y += crate.vy * dt;
-      crate.x += (world.wind * 0.55 + crate.vx) * dt;
+      crate.x += (world.wind * 0.55 * (crate.drift || 1) + crate.vx) * dt;
       crate.rot += crate.spin * dt;
       if (crate.x < 24) crate.x = 24;
       if (crate.x > CONFIG.width - 24) crate.x = CONFIG.width - 24;
-      // Caught in the bucket?
+      // Caught in the bucket? Compare crate CENTRE to the crane — the old
+      // test used the crate's left edge, which skewed the catch zone by
+      // half a crate (worse for the 92 px anchor crate).
       const half = CONFIG.crane.bucketW / 2;
+      const cx = crate.x + crate.size / 2;
       if (
-        crate.y + CONFIG.crate.size / 2 >= bucketY - 6 &&
+        crate.y + crate.size / 2 >= bucketY - 6 &&
         crate.y < bucketY + CONFIG.crane.bucketH &&
-        Math.abs(crate.x - world.craneX) < half + CONFIG.crate.size / 2 - 6
+        Math.abs(cx - world.craneX) < half + crate.size / 2 - 6
       ) {
         const kind = catchCrate(world, crate);
-        events.push(kind === "gold" ? "gold" : "catch");
+        events.push(kind === "gold" || kind === "anchor" ? "gold" : "catch");
       } else if (crate.y >= CONFIG.seaTop - 8) {
         dropCrate(world, crate);
         events.push("miss");

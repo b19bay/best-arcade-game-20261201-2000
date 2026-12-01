@@ -1,7 +1,8 @@
 // CRANEWAY render: every sprite is drawn in code (canvas 2D, no images).
 // HUD contract (criterion 1): score at the top, lives as hull marks in a
 // corner, ship number visible, game over with the final score — all four
-// legible at contact-sheet scale (cover fitted to 768x480).
+// legible at contact-sheet scale (cover fitted to 768x480). The medal row
+// and the gust indicator make the depth systems visible in every shot.
 import { CONFIG } from "./config.js";
 
 const SKY_TOP = "#0e2a44";
@@ -118,13 +119,13 @@ function drawBarge(ctx, world) {
   ctx.fillRect(b.x + b.width - 70, b.deckY - 78, 18, 28);
   ctx.fillStyle = "#12324a";
   ctx.fillRect(b.x + b.width - 70, b.deckY - 40, 46, 16);
-  // Stacked crates on deck.
+  // Stacked crates on deck (stowed at standard size, even the anchor).
   for (const crate of world.stack) drawCrate(ctx, crate.x, crate.y, crate.type, 0);
 }
 
-function drawCrate(ctx, x, y, type, rot) {
-  const def = CONFIG.types[type];
-  const s = CONFIG.crate.size;
+function drawCrate(ctx, x, y, type, rot, size) {
+  const def = type === "anchor" ? CONFIG.anchor : CONFIG.types[type];
+  const s = size || CONFIG.crate.size;
   ctx.save();
   ctx.translate(x + s / 2, y + s / 2);
   ctx.rotate(rot);
@@ -143,10 +144,22 @@ function drawCrate(ctx, x, y, type, rot) {
   ctx.stroke();
   if (type === "gold") {
     ctx.fillStyle = "#fff3b0";
-    ctx.font = "bold 26px Arial, sans-serif";
+    ctx.font = "bold " + Math.round(s * 0.56) + "px Arial, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText("★", 0, 1);
+  } else if (type === "storm") {
+    ctx.fillStyle = "#e6dcff";
+    ctx.font = "bold " + Math.round(s * 0.6) + "px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("ϟ", 0, 1);
+  } else if (type === "anchor") {
+    ctx.fillStyle = "#ffd94a";
+    ctx.font = "bold " + Math.round(s * 0.56) + "px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("⚓", 0, 1);
   } else if (type === "steel") {
     ctx.fillStyle = "#d7e6ef";
     for (const [cx, cy] of [[-14, -14], [14, -14], [-14, 14], [14, 14]]) {
@@ -235,6 +248,36 @@ function drawPopups(ctx, world) {
   }
 }
 
+function medalColor(medal) {
+  if (medal === "gold") return "#ffd94a";
+  if (medal === "silver") return "#cfd6dd";
+  if (medal === "bronze") return "#c47f42";
+  return "rgba(255,255,255,0.18)";
+}
+
+function drawMedalRow(ctx, medals, cx, y, r) {
+  const n = CONFIG.ships;
+  const gap = r * 2 + 6;
+  const x0 = cx - ((n - 1) * gap) / 2;
+  for (let i = 0; i < n; i++) {
+    const medal = medals[i];
+    const mx = x0 + i * gap;
+    ctx.fillStyle = medalColor(medal);
+    ctx.beginPath();
+    ctx.arc(mx, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    if (medal) {
+      ctx.fillStyle = medal === "gold" ? "#5a2e18" : "#12324a";
+      ctx.font = "bold " + Math.round(r * 1.1) + "px Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("★", mx, y + 1);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+    }
+  }
+}
+
 function drawHUD(ctx, world) {
   const W = CONFIG.width;
   // Score, top center.
@@ -261,6 +304,11 @@ function drawHUD(ctx, world) {
   }
   ctx.font = "bold 14px Arial, sans-serif";
   ctx.fillStyle = "#ffffff";
+  // Dark outline: drifting clouds pass behind this line and wash out plain
+  // white text (shot 1: "(12)" sat on a cloud).
+  ctx.strokeStyle = "rgba(6, 20, 34, 0.85)";
+  ctx.lineWidth = 4;
+  ctx.strokeText(world.combo > 0 ? "COMBO x" + mult.toFixed(1) + "  (" + world.combo + ")" : "COMBO x1.0", W / 2, 112);
   ctx.fillText(world.combo > 0 ? "COMBO x" + mult.toFixed(1) + "  (" + world.combo + ")" : "COMBO x1.0", W / 2, 112);
   // Ship number, top left.
   ctx.textAlign = "left";
@@ -274,6 +322,11 @@ function drawHUD(ctx, world) {
   ctx.fillStyle = "#cfe8f2";
   const wave = CONFIG.wave(world.ship);
   ctx.fillText("CRATES " + world.cratesResolvedThisShip + " / " + wave.quota, 24, 92);
+  // Ship medals, top left under the crates count (same row as game over).
+  ctx.font = "bold 14px Arial, sans-serif";
+  ctx.fillStyle = "#ffe9b0";
+  ctx.fillText("MEDALS", 24, 116);
+  drawMedalRow(ctx, world.medals, 100 + (CONFIG.ships - 1) * 13, 111, 9);
   // Lives, top right corner (hull marks on the barge mirror these).
   ctx.textAlign = "right";
   ctx.font = "bold 15px Arial, sans-serif";
@@ -293,12 +346,23 @@ function drawHUD(ctx, world) {
   }
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
-  // Wind indicator (ships 3+).
-  if (world.wind !== 0) {
+  // Gust indicator (ships 3+): during a gust, catches pay double.
+  // Outlined like the combo line — clouds drift behind this row too.
+  ctx.strokeStyle = "rgba(6, 20, 34, 0.85)";
+  ctx.lineWidth = 4;
+  if (world.gust.active) {
+    ctx.font = "bold 22px Arial, sans-serif";
+    ctx.fillStyle = "#ffd94a";
+    ctx.textAlign = "center";
+    ctx.strokeText("GUST ×2 — CATCHES PAY DOUBLE", W / 2, 140);
+    ctx.fillText("GUST ×2 — CATCHES PAY DOUBLE", W / 2, 140);
+    ctx.textAlign = "left";
+  } else if (world.wind !== 0) {
     const dir = world.wind > 0 ? "→" : "←";
     ctx.font = "bold 22px Arial, sans-serif";
     ctx.fillStyle = "#ffd94a";
     ctx.textAlign = "center";
+    ctx.strokeText("WIND " + dir + " " + Math.round(Math.abs(world.wind)), W / 2, 140);
     ctx.fillText("WIND " + dir + " " + Math.round(Math.abs(world.wind)), W / 2, 140);
     ctx.textAlign = "left";
   }
@@ -335,8 +399,8 @@ function drawTitle(ctx, world) {
   ctx.font = "22px Arial, sans-serif";
   ctx.fillStyle = "#cfe8f2";
   ctx.fillText("← → or mouse to move the crane  •  catch crates in the bucket", CONFIG.width / 2, 360);
-  ctx.fillText("Gold crates fall fast and pay 5×  •  a dropped crate costs a life", CONFIG.width / 2, 394);
-  ctx.fillText("3 crate types  •  8 ships  •  combo meter  •  R restarts instantly", CONFIG.width / 2, 428);
+  ctx.fillText("Gold crates fall fast and pay 5×  •  storm crates pay 300 at 1.6× speed", CONFIG.width / 2, 394);
+  ctx.fillText("4 crate types  •  8 ships incl. 2 boss freighters  •  gust ×2 bonus  •  ship medals  •  R restarts instantly", CONFIG.width / 2, 428);
   ctx.fillStyle = "#ffd94a";
   ctx.font = "bold 28px Arial, sans-serif";
   ctx.fillText("Press ENTER or click to play", CONFIG.width / 2, 500);
@@ -346,6 +410,14 @@ function drawTitle(ctx, world) {
 function drawGameOver(ctx, world) {
   ctx.fillStyle = "rgba(6, 20, 34, 0.68)";
   ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
+  // Solid panel behind the text block: without it the medal row and the
+  // restart line sit on top of the stacked crates and the barge hull.
+  ctx.fillStyle = "rgba(8, 26, 42, 0.94)";
+  roundRect(ctx, 240, 180, 800, 440, 16);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 217, 74, 0.35)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
   ctx.textAlign = "center";
   ctx.fillStyle = "#ff8a7a";
   ctx.font = "bold 72px Arial, sans-serif";
@@ -361,14 +433,24 @@ function drawGameOver(ctx, world) {
   ctx.fillText(String(world.score).padStart(6, "0"), CONFIG.width / 2, 408);
   ctx.font = "bold 24px Arial, sans-serif";
   ctx.fillStyle = "#cfe8f2";
+  // Run totals: caught + dropped always equals resolved — the numbers reconcile.
   ctx.fillText(
-    "Ships served " + world.shipsServed + "  •  Best combo " + world.bestCombo + "  •  Crates caught " + world.stack.length,
+    "Ships served " + world.shipsServed + "  •  Best combo " + world.bestCombo,
     CONFIG.width / 2,
-    462,
+    458,
   );
+  ctx.fillText(
+    "Crates caught " + world.cratesCaughtTotal + "  •  Dropped " + world.cratesDroppedTotal,
+    CONFIG.width / 2,
+    488,
+  );
+  ctx.font = "bold 15px Arial, sans-serif";
+  ctx.fillStyle = "#ffe9b0";
+  ctx.fillText("SHIP MEDALS", CONFIG.width / 2, 522);
+  drawMedalRow(ctx, world.medals, CONFIG.width / 2, 548, 13);
   ctx.fillStyle = "#ffd94a";
   ctx.font = "bold 28px Arial, sans-serif";
-  ctx.fillText("Press R — instant restart", CONFIG.width / 2, 530);
+  ctx.fillText("Press R — instant restart", CONFIG.width / 2, 596);
   ctx.textAlign = "left";
 }
 
@@ -383,11 +465,19 @@ export function drawWorld(ctx, world) {
   drawCrane(ctx, world);
   for (const crate of world.crates) {
     if (crate.state === "falling" || crate.state === "flying") {
-      drawCrate(ctx, crate.x, crate.y, crate.type, crate.rot);
+      drawCrate(ctx, crate.x, crate.y, crate.type, crate.rot, crate.size);
       if (crate.type === "gold") {
         ctx.strokeStyle = "rgba(255, 217, 74, 0.7)";
         ctx.lineWidth = 3;
-        ctx.strokeRect(crate.x - 4, crate.y - 4, CONFIG.crate.size + 8, CONFIG.crate.size + 8);
+        ctx.strokeRect(crate.x - 4, crate.y - 4, crate.size + 8, crate.size + 8);
+      } else if (crate.type === "storm") {
+        ctx.strokeStyle = "rgba(155, 120, 255, 0.8)";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(crate.x - 4, crate.y - 4, crate.size + 8, crate.size + 8);
+      } else if (crate.type === "anchor") {
+        ctx.strokeStyle = "rgba(255, 217, 74, 0.9)";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(crate.x - 6, crate.y - 6, crate.size + 12, crate.size + 12);
       }
     }
   }
