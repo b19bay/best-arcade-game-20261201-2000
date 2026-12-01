@@ -12,6 +12,7 @@ export function createInput(canvas) {
     restartPressed: false,
     startPressed: false,
     pausePressed: false,
+    buyKey: 0, // 1–4 while the upgrade offer is open, else 0
   };
 
   function keyDown(e) {
@@ -21,6 +22,10 @@ export function createInput(canvas) {
     if (e.code === "KeyR") state.restartPressed = true;
     if (e.code === "Enter" || e.code === "Space") state.startPressed = true;
     if (e.code === "KeyP") state.pausePressed = true;
+    if (e.code === "Digit1") state.buyKey = 1;
+    if (e.code === "Digit2") state.buyKey = 2;
+    if (e.code === "Digit3") state.buyKey = 3;
+    if (e.code === "Digit4") state.buyKey = 4;
   }
   function keyUp(e) {
     keys.delete(e.code);
@@ -51,6 +56,7 @@ export function createInput(canvas) {
     state.restartPressed = false;
     state.startPressed = false;
     state.pausePressed = false;
+    state.buyKey = 0;
   };
   return state;
 }

@@ -22,7 +22,8 @@ export const CONFIG = {
   comboCap: 20,
   multiplierCap: 3,
   // Boss ships: every 4th ship is a heavy freighter — bigger quota, faster
-  // spawns, one giant anchor crate worth 1500 mid-ship.
+  // spawns, anchor crates worth 1500 mid-ship. Ship 4 carries one anchor;
+  // ship 8, the storm freighter, carries two and spawns faster still.
   bossShips: [4, 8],
   bossQuotaBonus: 6,
   anchor: { label: "ANCHOR", points: 1500, size: 92, fall: 1.2 },
@@ -39,11 +40,13 @@ export const CONFIG = {
     storm: { label: "STORM", points: 300, color: "#7b5cff", edge: "#4a2fb5", weight: 0.1, fall: 1.6, minShip: 3, drift: 2 },
   },
   // Wave n (ship n, 1-based): quota, spawn interval, fall speed, wind.
+  // Boss ships get +6 quota and faster spawns; ship 8, the storm
+  // freighter, spawns faster still and carries a second anchor crate.
   wave(n) {
     const isBoss = this.bossShips.includes(n);
     return {
       quota: 10 + 2 * n + (isBoss ? this.bossQuotaBonus : 0),
-      spawnEvery: Math.max(0.45, 1.5 - 0.09 * n - (isBoss ? 0.25 : 0)),
+      spawnEvery: Math.max(0.45, 1.5 - 0.09 * n - (isBoss ? 0.25 : 0) - (n === 8 ? 0.1 : 0)),
       fallSpeed: 140 + 22 * n,
       wind: n >= 3 ? 1 : 0,
       windMax: 62,

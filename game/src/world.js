@@ -3,10 +3,12 @@
 // score never decreases on a catch; lives decrease by exactly 1 per
 // dropped crate; wave n fall speed >= wave n-1; combo resets only on a miss;
 // HUD values always equal game state; caught + dropped totals always equal
-// resolved totals; the crane answers in the same frame.
+// resolved totals; the crane answers in the same frame; upgrades persist
+// across ships and only change score/lives through buyUpgrade.
 import { CONFIG } from "./config.js";
 import { pickWeighted } from "./random.js";
 import { spawnTable, makeAnchorCrate, medalForShip, stepGust, gustWindMax, catchPoints } from "./depth.js";
+import { freshUpgrades, buyUpgrade, bucketWidth, craneSpeed, magnetRadius, bossAnchorCount } from "./upgrades.js";
 
 export function createWorld(rng) {
   return {
@@ -24,8 +26,11 @@ export function createWorld(rng) {
     cratesCaughtTotal: 0,
     cratesDroppedTotal: 0,
     medals: [], // one entry per served ship: "gold" | "silver" | "bronze" | null
+    upgrades: freshUpgrades(), // crane upgrades, bought between ships, last the run
+    pendingShip: 0, // the next ship number while the upgrade offer is open
     gust: { active: false, timer: CONFIG.gust.every, left: 0 },
     anchorSpawned: false,
+    anchorsSpawned: 0, // anchor crates spawned this ship (1 on ship 4, 2 on ship 8)
     craneX: CONFIG.width / 2,
     craneTargetX: CONFIG.width / 2,
     time: 0,
@@ -82,6 +87,7 @@ function spawnCrate(world) {
 function spawnAnchor(world) {
   const wave = waveOf(world);
   world.anchorSpawned = true;
+  world.anchorsSpawned += 1;
   world.spawnedThisShip += 1;
   world.crates.push(makeAnchorCrate(world.rng, wave.fallSpeed));
 }
@@ -153,28 +159,65 @@ function dropCrate(world, crate) {
   });
 }
 
-function nextShip(world) {
+// A ship is served: medal by catch rate, stack cleared, gust reset. The
+// run ends here on the last ship; otherwise the upgrade offer opens and the
+// next ship waits in pendingShip until the player sails on.
+function finishShip(world) {
   const finishedWave = waveOf(world);
   world.shipsServed += 1;
   world.medals.push(medalForShip(world.cratesCaughtThisShip, finishedWave.quota));
   world.stack = [];
   world.anchorSpawned = false;
+  world.anchorsSpawned = 0;
   world.gust = { active: false, timer: CONFIG.gust.every, left: 0 };
   if (world.ship >= CONFIG.ships) {
     world.state = "over";
     world.deathReason = "All " + CONFIG.ships + " ships served — the harbor cheers!";
     return;
   }
-  world.ship += 1;
+  world.pendingShip = world.ship + 1;
+  world.state = "upgrade";
+}
+
+function startShip(world, n) {
+  world.ship = n;
+  world.pendingShip = 0;
   world.cratesCaughtThisShip = 0;
   world.cratesResolvedThisShip = 0;
   world.spawnedThisShip = 0;
   world.spawnTimer = 1.2;
   const nextWave = waveOf(world);
-  world.banner = nextWave.isBoss
-    ? "BOSS SHIP " + world.ship + " — HEAVY FREIGHTER"
-    : "SHIP " + world.ship + " — FASTER FALLS" + (world.ship >= 3 ? " + WIND GUSTS" : "");
+  world.banner =
+    n === 8
+      ? "BOSS SHIP 8 — STORM FREIGHTER · TWO ANCHORS"
+      : nextWave.isBoss
+        ? "BOSS SHIP " + n + " — HEAVY FREIGHTER"
+        : "SHIP " + n + " — FASTER FALLS" + (n >= 3 ? " + WIND GUSTS" : "");
   world.bannerTimer = 2.2;
+  world.state = "play";
+}
+
+// Buy one upgrade level from the offer (input key 1–4). Returns true when
+// the purchase landed; score, lives, and levels change only through
+// buyUpgrade, so an unaffordable or maxed track changes nothing.
+export function buyFromOffer(world, track) {
+  const result = buyUpgrade(world.upgrades, world.score, world.lives, track);
+  if (!result) return false;
+  world.upgrades = result.upgrades;
+  world.score = result.score;
+  world.lives = result.lives;
+  return true;
+}
+
+// Sail on from the upgrade offer: start the pending ship.
+export function advanceFromUpgrade(world) {
+  if (world.state !== "upgrade" || !world.pendingShip) return false;
+  startShip(world, world.pendingShip);
+  return true;
+}
+
+function nextShip(world) {
+  finishShip(world);
 }
 
 // One fixed step. dt is seconds (1/60). Returns events for audio: caught type, "miss", "ship", "over".
@@ -216,17 +259,24 @@ export function updateWorld(world, input, dt) {
 
   // Crane steering: mouse sets the target, keys nudge it. The trolley snaps
   // to the target in the same frame — controls answer instantly, no lag.
+  // Key speed grows with the SWIFT CRANE upgrade.
   if (input.mouseActive && input.mouseX !== null) {
     world.craneTargetX = input.mouseX;
   }
-  if (input.left) world.craneTargetX -= CONFIG.crane.speed * dt;
-  if (input.right) world.craneTargetX += CONFIG.crane.speed * dt;
+  const speed = craneSpeed(world.upgrades);
+  if (input.left) world.craneTargetX -= speed * dt;
+  if (input.right) world.craneTargetX += speed * dt;
   world.craneTargetX = Math.max(CONFIG.crane.minX, Math.min(CONFIG.crane.maxX, world.craneTargetX));
   world.craneX = world.craneTargetX;
 
-  // Boss ship: one anchor crate mid-ship, on top of the normal quota flow.
-  if (wave.isBoss && !world.anchorSpawned && world.spawnedThisShip >= Math.floor(wave.quota / 2)) {
-    spawnAnchor(world);
+  // Boss ships: anchor crates on top of the normal quota flow. Ship 4
+  // carries one, mid-ship; ship 8, the storm freighter, carries two — the
+  // second drops late, four crates before the quota runs out.
+  const anchorTarget = bossAnchorCount(world.ship);
+  if (wave.isBoss && world.anchorsSpawned < anchorTarget) {
+    const trigger =
+      world.anchorsSpawned === 0 ? Math.floor(wave.quota / 2) : wave.quota - 4;
+    if (world.spawnedThisShip >= trigger) spawnAnchor(world);
   }
 
   // Spawn crates until the ship's quota is out.
@@ -240,18 +290,29 @@ export function updateWorld(world, input, dt) {
   }
 
   const bucketY = CONFIG.crane.railY + CONFIG.crane.cableLen;
+  const bucketHalf = bucketWidth(world.upgrades) / 2;
+  const magnetR = magnetRadius(world.upgrades);
   for (const crate of world.crates) {
     if (crate.state === "falling") {
       crate.vy += 26 * dt;
       crate.y += crate.vy * dt;
       crate.x += (world.wind * 0.55 * (crate.drift || 1) + crate.vx) * dt;
       crate.rot += crate.spin * dt;
+      // MAGNET upgrade: near the bucket, falling crates drift toward the
+      // crane — a near miss becomes a catch.
+      if (magnetR > 0 && crate.y > bucketY - 320) {
+        const dx = world.craneX - (crate.x + crate.size / 2);
+        if (Math.abs(dx) < magnetR) {
+          crate.vx = Math.max(-160, Math.min(160, crate.vx + dx * dt * 2));
+        }
+      }
       if (crate.x < 24) crate.x = 24;
       if (crate.x > CONFIG.width - 24) crate.x = CONFIG.width - 24;
       // Caught in the bucket? Compare crate CENTRE to the crane — the old
       // test used the crate's left edge, which skewed the catch zone by
-      // half a crate (worse for the 92 px anchor crate).
-      const half = CONFIG.crane.bucketW / 2;
+      // half a crate (worse for the 92 px anchor crate). The bucket is
+      // wider with the WIDE BUCKET upgrade.
+      const half = bucketHalf;
       const cx = crate.x + crate.size / 2;
       if (
         crate.y + crate.size / 2 >= bucketY - 6 &&

@@ -2,6 +2,7 @@
 // crate, the gust bonus, and the ship medals. Pure functions over CONFIG
 // and the world — no drawing, no input. The numbers live in config.js;
 // this file is where the jury's source outline can see the systems named.
+// Crane upgrades (the progression layer) live in upgrades.js.
 import { CONFIG } from "./config.js";
 
 // Boss ships: every 4th ship is a heavy freighter.
@@ -33,10 +34,14 @@ export function makeAnchorCrate(rng, fallSpeed) {
 }
 
 // Spawn weights for this ship: types whose minShip has been reached.
+// On ship 8, the storm freighter, storm crates spawn twice as often.
 export function spawnTable(ship) {
   return Object.entries(CONFIG.types)
     .filter(([, t]) => t.minShip <= ship)
-    .map(([name, t]) => ({ value: name, weight: t.weight }));
+    .map(([name, t]) => ({
+      value: name,
+      weight: name === "storm" && ship === 8 ? t.weight * 2 : t.weight,
+    }));
 }
 
 // Medal for a finished ship, by catch rate (caught / quota).

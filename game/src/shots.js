@@ -60,6 +60,9 @@ function stackRow(world, types) {
 
 // Shot 1 (cover): BOSS SHIP 4 — mid-wave action, HUD complete, the anchor
 // crate falling beside the bucket, a storm crate in play, 3 medals earned.
+// Numbers reconcile against the quota function: ships 1–3 served fully
+// caught (12+14+16 = 42, all gold, 0 drops — lives are still 3), ship 4
+// quota 24 with 8 resolved and 8 stacked; upgrades WIDE 1 · SWIFT 1.
 function shotPlay(rng) {
   const world = createWorld(rng);
   world.state = "play";
@@ -71,13 +74,17 @@ function shotPlay(rng) {
   world.time = 42;
   world.wind = 38;
   world.windDir = 1;
-  world.medals = ["gold", "gold", "silver"];
+  world.medals = ["gold", "gold", "gold"];
+  world.upgrades = { wide: 1, swift: 1, magnet: 0, hull: 0 };
+  world.cratesCaughtThisShip = 8;
+  world.cratesResolvedThisShip = 8;
+  world.cratesCaughtTotal = 50;
+  world.cratesDroppedTotal = 0;
   world.banner = "BOSS SHIP 4 — HEAVY FREIGHTER";
   world.bannerTimer = 2.2;
   // Crane left of center so the trolley never sits under the score HUD.
   world.craneX = 480;
   world.craneTargetX = 480;
-  world.cratesResolvedThisShip = 7;
   stackRow(world, ["wood", "steel", "wood", "gold", "steel", "wood", "wood", "steel"]);
   // Catch crate sits in the bucket (bucket top y=142); popup below the HUD.
   world.crates.push(stagedCrate(rng, "wood", 480, 112, 210));
@@ -94,7 +101,10 @@ function shotPlay(rng) {
 
 // Shot 2 (risk): a gust is blowing on ship 5 — catches pay double, a storm
 // crate plunges toward the water at the waterline, combo meter full,
-// two lives left. The moment that decides a run.
+// two lives left. The moment that decides a run. Numbers reconcile: ships
+// 1–4 served fully caught (12+14+16+24 = 66, all gold), ship 5 has 10
+// caught (10 stacked) + 1 dropped = 11 resolved of quota 20 — the single
+// drop is the storm crate splashing now, which is why lives are 2.
 function shotRisk(rng) {
   const world = createWorld(rng);
   world.state = "play";
@@ -107,11 +117,15 @@ function shotRisk(rng) {
   world.wind = -110;
   world.windDir = -1;
   world.gust = { active: true, timer: 0, left: 1.8 };
-  world.medals = ["gold", "gold", "silver", "gold"];
+  world.medals = ["gold", "gold", "gold", "gold"];
+  world.upgrades = { wide: 2, swift: 1, magnet: 1, hull: 0 };
+  world.cratesCaughtThisShip = 10;
+  world.cratesResolvedThisShip = 11;
+  world.cratesCaughtTotal = 76;
+  world.cratesDroppedTotal = 1;
   world.craneX = 880;
   world.craneTargetX = 880;
-  world.cratesResolvedThisShip = 11;
-  stackRow(world, ["steel", "wood", "gold", "wood", "steel", "wood", "gold", "wood", "steel", "wood", "wood", "steel", "gold", "wood"]);
+  stackRow(world, ["steel", "wood", "gold", "wood", "steel", "wood", "gold", "wood", "steel", "wood"]);
   world.crates.push(stagedCrate(rng, "storm", 300, 520, 340));
   world.crates.push(stagedCrate(rng, "wood", 700, 300, 250));
   world.crates.push(stagedCrate(rng, "steel", 1050, 180, 260));
@@ -122,9 +136,11 @@ function shotRisk(rng) {
 }
 
 // Shot 3 (game over): final score, ships served, best combo, run totals that
-// reconcile, and the medal row. Ships 1–4 served (quotas 12+14+16+18 = 60
-// caught), ship 5 ended the run: 8 caught + 3 dropped = 11 resolved;
-// caught total 68, dropped total 3, lives 0.
+// reconcile, and the medal row. Ships 1–4 served fully caught — quotas
+// 12+14+16+24 = 66 (ship 4 is a boss ship: 10 + 2*4 + 6 = 24, NOT 18) —
+// ship 5 ended the run: 8 caught + 3 dropped = 11 resolved; caught total
+// 74, dropped total 3, resolved 77. All four served ships are gold: no
+// drops happened before ship 5, so every served ship's catch rate is 1.0.
 function shotOver(rng) {
   const world = createWorld(rng);
   world.state = "over";
@@ -137,10 +153,12 @@ function shotOver(rng) {
   world.time = 180;
   world.craneX = 640;
   world.craneTargetX = 640;
+  world.cratesCaughtThisShip = 8;
   world.cratesResolvedThisShip = 11;
-  world.cratesCaughtTotal = 68;
+  world.cratesCaughtTotal = 74;
   world.cratesDroppedTotal = 3;
-  world.medals = ["gold", "gold", "gold", "silver"];
+  world.medals = ["gold", "gold", "gold", "gold"];
+  world.upgrades = { wide: 2, swift: 1, magnet: 1, hull: 1 };
   world.deathReason = "Dropped! A steel crate hit the water.";
   stackRow(world, ["wood", "steel", "gold", "wood", "steel", "wood", "gold", "wood"]);
   return world;

@@ -5,7 +5,7 @@
 import { CONFIG } from "./config.js";
 import { createRng } from "./random.js";
 import { createInput } from "./input.js";
-import { createWorld, resetWorld, updateWorld } from "./world.js";
+import { createWorld, resetWorld, updateWorld, buyFromOffer, advanceFromUpgrade } from "./world.js";
 import { drawWorld } from "./render.js";
 import { createAudio } from "./audio.js";
 import { setupShot } from "./shots.js";
@@ -38,6 +38,12 @@ if (shot) {
     if (input.restartPressed) {
       audio.ensure();
       world = resetWorld(world);
+    } else if (world.state === "upgrade" && input.buyKey >= 1 && input.buyKey <= 4) {
+      audio.ensure();
+      buyFromOffer(world, ["wide", "swift", "magnet", "hull"][input.buyKey - 1]);
+    } else if (world.state === "upgrade" && input.startPressed) {
+      audio.ensure();
+      advanceFromUpgrade(world);
     } else if (input.startPressed) {
       audio.ensure();
       if (world.state === "title" || world.state === "over") {

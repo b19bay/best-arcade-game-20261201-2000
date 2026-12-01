@@ -4,6 +4,7 @@
 // legible at contact-sheet scale (cover fitted to 768x480). The medal row
 // and the gust indicator make the depth systems visible in every shot.
 import { CONFIG } from "./config.js";
+import { bucketWidth, upgradeSummary, upgradeOfferRows } from "./upgrades.js";
 
 const SKY_TOP = "#0e2a44";
 const SKY_MID = "#1d5a73";
@@ -181,6 +182,9 @@ function drawCrate(ctx, x, y, type, rot, size) {
 function drawCrane(ctx, world) {
   const c = CONFIG.crane;
   const bucketY = c.railY + c.cableLen;
+  // The bucket widens with the WIDE BUCKET upgrade — one source of truth
+  // with the catch test in world.js.
+  const bucketW = bucketWidth(world.upgrades);
   // Rail across the top.
   ctx.fillStyle = "#1c1c22";
   ctx.fillRect(0, c.railY - 8, CONFIG.width, 16);
@@ -204,14 +208,14 @@ function drawCrane(ctx, world) {
   ctx.stroke();
   ctx.fillStyle = "#f2a516";
   ctx.beginPath();
-  ctx.moveTo(tx - c.bucketW / 2, bucketY);
-  ctx.lineTo(tx + c.bucketW / 2, bucketY);
-  ctx.lineTo(tx + c.bucketW / 2 - 10, bucketY + c.bucketH);
-  ctx.lineTo(tx - c.bucketW / 2 + 10, bucketY + c.bucketH);
+  ctx.moveTo(tx - bucketW / 2, bucketY);
+  ctx.lineTo(tx + bucketW / 2, bucketY);
+  ctx.lineTo(tx + bucketW / 2 - 10, bucketY + c.bucketH);
+  ctx.lineTo(tx - bucketW / 2 + 10, bucketY + c.bucketH);
   ctx.closePath();
   ctx.fill();
   ctx.fillStyle = "#c47f0e";
-  ctx.fillRect(tx - c.bucketW / 2, bucketY, c.bucketW, 8);
+  ctx.fillRect(tx - bucketW / 2, bucketY, bucketW, 8);
   // CRANEWAY sign on the trolley.
   ctx.fillStyle = "#12324a";
   ctx.font = "bold 13px Arial, sans-serif";
@@ -327,6 +331,11 @@ function drawHUD(ctx, world) {
   ctx.fillStyle = "#ffe9b0";
   ctx.fillText("MEDALS", 24, 116);
   drawMedalRow(ctx, world.medals, 100 + (CONFIG.ships - 1) * 13, 111, 9);
+  // Crane upgrades, top left under the medals — the progression layer is
+  // visible in every shot, not only in the offer screen.
+  ctx.font = "bold 14px Arial, sans-serif";
+  ctx.fillStyle = "#cfe8f2";
+  ctx.fillText("UPGRADES  " + upgradeSummary(world.upgrades), 24, 140);
   // Lives, top right corner (hull marks on the barge mirror these).
   ctx.textAlign = "right";
   ctx.font = "bold 15px Arial, sans-serif";
@@ -401,6 +410,7 @@ function drawTitle(ctx, world) {
   ctx.fillText("← → or mouse to move the crane  •  catch crates in the bucket", CONFIG.width / 2, 360);
   ctx.fillText("Gold crates fall fast and pay 5×  •  storm crates pay 300 at 1.6× speed", CONFIG.width / 2, 394);
   ctx.fillText("4 crate types  •  8 ships incl. 2 boss freighters  •  gust ×2 bonus  •  ship medals  •  R restarts instantly", CONFIG.width / 2, 428);
+  ctx.fillText("Between ships, spend score on 4 crane upgrades — wider bucket, swifter crane, magnet, spare hull", CONFIG.width / 2, 462);
   ctx.fillStyle = "#ffd94a";
   ctx.font = "bold 28px Arial, sans-serif";
   ctx.fillText("Press ENTER or click to play", CONFIG.width / 2, 500);
@@ -413,7 +423,7 @@ function drawGameOver(ctx, world) {
   // Solid panel behind the text block: without it the medal row and the
   // restart line sit on top of the stacked crates and the barge hull.
   ctx.fillStyle = "rgba(8, 26, 42, 0.94)";
-  roundRect(ctx, 240, 180, 800, 440, 16);
+  roundRect(ctx, 240, 170, 800, 460, 16);
   ctx.fill();
   ctx.strokeStyle = "rgba(255, 217, 74, 0.35)";
   ctx.lineWidth = 2;
@@ -421,36 +431,82 @@ function drawGameOver(ctx, world) {
   ctx.textAlign = "center";
   ctx.fillStyle = "#ff8a7a";
   ctx.font = "bold 72px Arial, sans-serif";
-  ctx.fillText("GAME OVER", CONFIG.width / 2, 220);
+  ctx.fillText("GAME OVER", CONFIG.width / 2, 212);
   ctx.fillStyle = "#ffffff";
   ctx.font = "bold 26px Arial, sans-serif";
-  ctx.fillText(world.deathReason || "", CONFIG.width / 2, 272);
+  ctx.fillText(world.deathReason || "", CONFIG.width / 2, 264);
   ctx.font = "bold 15px Arial, sans-serif";
   ctx.fillStyle = "#ffe9b0";
-  ctx.fillText("FINAL SCORE", CONFIG.width / 2, 340);
+  ctx.fillText("FINAL SCORE", CONFIG.width / 2, 330);
   ctx.font = "bold 64px Arial, sans-serif";
   ctx.fillStyle = "#ffffff";
-  ctx.fillText(String(world.score).padStart(6, "0"), CONFIG.width / 2, 408);
+  ctx.fillText(String(world.score).padStart(6, "0"), CONFIG.width / 2, 398);
   ctx.font = "bold 24px Arial, sans-serif";
   ctx.fillStyle = "#cfe8f2";
   // Run totals: caught + dropped always equals resolved — the numbers reconcile.
   ctx.fillText(
     "Ships served " + world.shipsServed + "  •  Best combo " + world.bestCombo,
     CONFIG.width / 2,
-    458,
+    448,
   );
   ctx.fillText(
     "Crates caught " + world.cratesCaughtTotal + "  •  Dropped " + world.cratesDroppedTotal,
     CONFIG.width / 2,
-    488,
+    478,
   );
   ctx.font = "bold 15px Arial, sans-serif";
   ctx.fillStyle = "#ffe9b0";
-  ctx.fillText("SHIP MEDALS", CONFIG.width / 2, 522);
-  drawMedalRow(ctx, world.medals, CONFIG.width / 2, 548, 13);
+  ctx.fillText("SHIP MEDALS", CONFIG.width / 2, 510);
+  drawMedalRow(ctx, world.medals, CONFIG.width / 2, 536, 13);
+  // Upgrades bought this run — the progression layer, on the record.
+  ctx.font = "bold 18px Arial, sans-serif";
+  ctx.fillStyle = "#cfe8f2";
+  ctx.fillText("UPGRADES  " + upgradeSummary(world.upgrades), CONFIG.width / 2, 570);
   ctx.fillStyle = "#ffd94a";
   ctx.font = "bold 28px Arial, sans-serif";
-  ctx.fillText("Press R — instant restart", CONFIG.width / 2, 596);
+  ctx.fillText("Press R — instant restart", CONFIG.width / 2, 602);
+  ctx.textAlign = "left";
+}
+
+// Between ships: spend score on crane upgrades. The offer shows all four
+// tracks with their next cost; 1–4 buys, ENTER sails on to the next ship.
+function drawUpgrade(ctx, world) {
+  ctx.fillStyle = "rgba(6, 20, 34, 0.62)";
+  ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
+  ctx.fillStyle = "rgba(8, 26, 42, 0.94)";
+  roundRect(ctx, 290, 140, 700, 380, 16);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 217, 74, 0.35)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffd94a";
+  ctx.font = "bold 32px Arial, sans-serif";
+  ctx.fillText("SHIP " + world.shipsServed + " SERVED — CRANE UPGRADES", CONFIG.width / 2, 196);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 22px Arial, sans-serif";
+  ctx.fillText("Score " + world.score + "  •  Ship " + world.pendingShip + " awaits", CONFIG.width / 2, 232);
+  const rows = upgradeOfferRows(world.upgrades, world.score, world.lives);
+  rows.forEach((row, i) => {
+    const y = 282 + i * 52;
+    const pips = "●".repeat(row.level) + "○".repeat(row.max - row.level);
+    const price = row.cost === null ? "MAX" : String(row.cost);
+    ctx.textAlign = "left";
+    ctx.fillStyle = row.canBuy ? "#ffffff" : "#7d94a6";
+    ctx.font = "bold 22px Arial, sans-serif";
+    ctx.fillText("[" + row.key + "] " + row.name + "  " + pips, 330, y);
+    ctx.textAlign = "right";
+    ctx.fillStyle = row.canBuy ? "#ffd94a" : "#7d94a6";
+    ctx.fillText(price, 950, y);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#cfe8f2";
+    ctx.font = "18px Arial, sans-serif";
+    ctx.fillText(row.effect, 330, y + 22);
+  });
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffd94a";
+  ctx.font = "bold 24px Arial, sans-serif";
+  ctx.fillText("Press 1–4 to buy  •  ENTER to sail on", CONFIG.width / 2, 494);
   ctx.textAlign = "left";
 }
 
@@ -485,6 +541,7 @@ export function drawWorld(ctx, world) {
   drawPopups(ctx, world);
   drawHUD(ctx, world);
   if (world.state === "title") drawTitle(ctx, world);
+  if (world.state === "upgrade") drawUpgrade(ctx, world);
   if (world.state === "paused") {
     ctx.fillStyle = "rgba(6, 20, 34, 0.55)";
     ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
